@@ -1,4 +1,4 @@
-# Tomato Live · Phase 3
+# Tomato Live · Phase 4
 
 Start the local stack with `docker compose up --build`. Open [Swagger UI](http://localhost:8080/docs) or [health](http://localhost:8080/actuator/health). Set `EVAL_HOOKS_ENABLED=true` before starting Compose to expose public actor creation in a trusted test environment.
 
@@ -68,3 +68,24 @@ Acceptance locks the order, rider and offer in that order. The server checks exp
 Location updates use only Redis. Active route coordinates are cached at assignment for ETA updates. The GEO index clamps latitude to the Redis limit of ±85.05112878°, while the location hash retains the submitted coordinates. Every five seconds a cleaner removes stale GEO and last-seen entries.
 
 Configure `RIDER_OFFLINE_SECONDS` (60), `DISPATCH_OFFER_TIMEOUT_SECONDS` (30), `DISPATCH_INITIAL_RADIUS_KM` (5) and `DISPATCH_MAX_RADIUS_KM` (15) through the environment.
+
+## Tracking and support
+
+```sh
+curl -N "http://localhost:8080/api/orders/$ORDER_ID/track" \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN" -H 'Accept: text/event-stream'
+
+curl http://localhost:8080/api/support/ask \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"order_id\":\"$ORDER_ID\",\"question\":\"When will my order arrive?\"}"
+
+curl http://localhost:8080/api/ops/delays -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+The customer, restaurant owner, assigned rider or an admin can track an order. The stream sends a snapshot, then status and location updates with ETA. It sends a comment every 15 seconds and ends on delivery or cancellation. Clients without header support can use the tracking route's `token` query parameter. Keep query strings out of proxy logs.
+
+Customers can ask about their own orders. Admins can ask about any order and view the latest 100 classifications. If the request omits `order_id`, include the order UUID in the question.
+
+Support reads the order, dispatch attempts and live ETA, then records one classification per request. The kitchen threshold is 15 minutes since placement or acceptance in the respective state. The in-transit threshold is 30 minutes since pickup. For unassigned READY orders, expired offers indicate a timeout. Without an active or expired offer, the service reports no nearby riders as an inference from dispatch history.
+
+With `LLM_API_KEY` configured, the app sends the question, authorized order ID and tool results to an OpenAI-compatible Chat Completions endpoint. Set `LLM_BASE_URL` (default `https://api.openai.com/v1`) and `LLM_MODEL` (default `gpt-4o-mini`) to select the provider and model. The model calls scoped tools and prioritizes answer sections. The server renders the facts. Without a key or on provider failure, the same tools run locally in a fixed order.

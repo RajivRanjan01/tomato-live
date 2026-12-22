@@ -15,6 +15,7 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.*;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.*;
 import org.springframework.security.web.access.AccessDeniedHandler;
@@ -59,6 +60,7 @@ public class SecurityConfig {
         roles.setAuthoritiesClaimName("role");
         roles.setAuthorityPrefix("ROLE_");
         var converter = new JwtAuthenticationConverter();
+        var bearer = new DefaultBearerTokenResolver();
         converter.setJwtGrantedAuthoritiesConverter(roles);
         AuthenticationEntryPoint unauthorized = (req, res, ex) -> errors.write(res, UNAUTHORIZED);
         AccessDeniedHandler forbidden = (req, res, ex) -> errors.write(res, FORBIDDEN);
@@ -71,10 +73,18 @@ public class SecurityConfig {
                     if (eval) {
                         auth.requestMatchers("/api/eval/**").permitAll();
                     }
+                    auth.requestMatchers("/api/ops/delays").hasRole("ADMIN");
+                    auth.requestMatchers("/api/support/ask").hasAnyRole("CUSTOMER", "ADMIN");
                     auth.anyRequest().authenticated();
                 })
                 .exceptionHandling(e -> e.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
-                .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(converter))
+                .oauth2ResourceServer(o -> o.bearerTokenResolver(request -> {
+                    if (request.getHeader("Authorization") == null && "GET".equals(request.getMethod())
+                            && request.getRequestURI().matches("/api/orders/[a-fA-F0-9-]{36}/track")) {
+                        return request.getParameter("token");
+                    }
+                    return bearer.resolve(request);
+                }).jwt(j -> j.jwtAuthenticationConverter(converter))
                         .authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
                 .build();
     }

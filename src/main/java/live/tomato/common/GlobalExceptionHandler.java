@@ -58,6 +58,6 @@ public class GlobalExceptionHandler {
         } else {
             LoggerFactory.getLogger(getClass()).error("Request failed", error);
         }
-        return ResponseEntity.status(status).body(failure(status, message, details));
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(failure(status, message, details));
     }
 }
