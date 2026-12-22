@@ -4,6 +4,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import live.tomato.common.GlobalExceptionHandler;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -38,9 +39,11 @@ class RequestFilter extends OncePerRequestFilter {
                 errors.write(res, NOT_FOUND);
                 return;
             }
-        } else if (!path.equals("/docs") && !path.startsWith("/docs/") && !path.startsWith("/actuator/")) {
-            boolean location = path.matches("/api/riders/[^/]+/location");
-            String key = "rl:" + (location ? path : req.getRemoteAddr());
+        } else if (!path.equals("/docs") && !path.startsWith("/docs/")
+                && !path.equals("/actuator") && !path.startsWith("/actuator/")
+                && !path.equals("/api/payments/webhook")) {
+            boolean location = "POST".equals(req.getMethod()) && path.matches("/api/riders/[^/]+/location");
+            String key = "rl:" + (location ? path.toLowerCase(Locale.ROOT) : req.getRemoteAddr());
             try {
                 if (redis.execute(COUNT, List.of(key)) > (location ? 10 : 100)) {
                     res.setHeader("Retry-After", "1");

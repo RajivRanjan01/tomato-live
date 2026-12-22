@@ -19,6 +19,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.test.web.servlet.*;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.containers.*;
 
 import static org.assertj.core.api.Assertions.*;
@@ -141,6 +142,36 @@ class PhaseOneTest extends IntegrationTest {
         })).andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "1"))
                 .andReturn().getResponse();
         checkError(json.readTree(response.getContentAsByteArray()));
+    }
+
+    @Test
+    void exemptRoutesAndRiderBudgetsSurviveAnExhaustedIp() throws Exception {
+        String ip = "192.0.2.45";
+        redis.opsForValue().set("rl:" + ip, "100", java.time.Duration.ofMinutes(1));
+        RequestPostProcessor source = request -> {
+            request.setRemoteAddr(ip);
+            return request;
+        };
+        mvc.perform(get("/docs").with(source)).andExpect(status().is3xxRedirection());
+        mvc.perform(get("/actuator/health").with(source)).andExpect(status().isOk());
+        mvc.perform(post("/api/payments/webhook").with(source).content("{}")).andExpect(status().isUnauthorized());
+        var response = mvc.perform(post(EVAL).with(source).contentType(APPLICATION_JSON)
+                        .content(BODY.replace("\"riders\":3", "\"riders\":100")))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(redis.opsForValue().get("rl:" + ip)).isEqualTo("100");
+        var riders = json.readTree(response.getContentAsByteArray()).get("riders");
+        assertThat(riders.size()).isEqualTo(100);
+        for (var rider : riders) {
+            String path = "/api/riders/" + rider.get("id").asText() + "/location";
+            mvc.perform(post(path).with(source).header("Authorization", "Bearer " + rider.get("token").asText())
+                    .contentType(APPLICATION_JSON).content("{\"lat\":1,\"lng\":2}")).andExpect(status().isOk());
+        }
+        String path = "/api/riders/" + riders.get(0).get("id").asText() + "/location";
+        redis.opsForValue().set("rl:" + path, "10", java.time.Duration.ofSeconds(1));
+        mvc.perform(post(path).with(source)).andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "1"));
+        mvc.perform(get(path).with(source)).andExpect(status().isTooManyRequests());
+        mvc.perform(post("/api/payments/webhook/extra").with(source)).andExpect(status().isTooManyRequests());
     }
 
     @Test

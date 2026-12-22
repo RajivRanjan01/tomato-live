@@ -1,91 +1,104 @@
-# Tomato Live · Phase 4
+# Tomato Live
 
-Start the local stack with `docker compose up --build`. Open [Swagger UI](http://localhost:8080/docs) or [health](http://localhost:8080/actuator/health). Set `EVAL_HOOKS_ENABLED=true` before starting Compose to expose public actor creation in a trusted test environment.
+A Java 21 and Spring Boot 3 delivery service. One application runs the HTTP API, dispatch workers and scheduled cleanup.
 
-Run `./mvnw test` with JDK 21 and Docker running. Testcontainers starts isolated PostgreSQL and Redis instances. On Windows use `.\mvnw.cmd test`.
-
-For a host JVM, run `docker compose up -d postgres redis` and `./mvnw spring-boot:run -Dspring-boot.run.profiles=local`. The local and test profiles generate a temporary signing key when `JWT_SECRET` is absent. Other profiles require a secret of at least 32 bytes. Tokens expire after 24 hours.
-
-```sh
-curl http://localhost:8080/api/auth/register -H 'Content-Type: application/json' \
-  -d '{"email":"chef@example.org","password":"example-password","role":"RESTAURANT","display_name":"Kitchen","lat":12.9716,"lng":77.5946}'
-
-curl http://localhost:8080/api/auth/login -H 'Content-Type: application/json' \
-  -d '{"email":"chef@example.org","password":"example-password"}'
-
-curl http://localhost:8080/api/eval/actors -H 'Content-Type: application/json' \
-  -d '{"riders":3,"restaurants":1,"customers":2,"near":{"lat":12.9716,"lng":77.5946},"rider_capacity":2}'
+```text
+Customers, restaurants, riders, admins
+                  |
+            HTTP + JWT                  Signed payment webhook
+                  |                              |
+             Spring Boot <-----------------------+
+              |        |
+   PostgreSQL +        + Redis
+   orders, offers,       GEO, rate limits, stream jobs,
+   payments, audit       deadlines, live tracking Pub/Sub
 ```
 
-Registration defaults to CUSTOMER. RESTAURANT and RIDER registrations create linked actors. Omitted restaurant coordinates default to zero. ADMIN accounts must be provisioned separately with a Spring Security encoded password. Eval accounts only support token authentication.
+## Quickstart
 
-Redis limits requests to 100 per second per client IP, with a separate 10 per second per rider location budget. Eval, docs and actuator routes are exempt.
-
-## Orders and payments
-
-Set `WEBHOOK_SECRET` before starting the app. With eval hooks enabled, an empty secret defaults to the published eval key `whsec_aiopen_r2_test`. With eval hooks disabled, an empty secret disables signature acceptance.
-
-Use the customer token and restaurant ID returned by the eval hook.
+With Docker Compose v2 running, start the local stack from the repository root.
 
 ```sh
-curl http://localhost:8080/api/orders \
-  -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+docker compose up --build --wait
+docker compose ps
+curl http://127.0.0.1:8080/actuator/health
+```
+
+Open [Swagger UI](http://127.0.0.1:8080/docs) or [OpenAPI JSON](http://127.0.0.1:8080/v3/api-docs). Flyway initializes PostgreSQL automatically. Compose binds all host ports to loopback. Run `./mvnw test` with JDK 21 and Docker for isolated PostgreSQL and Redis integration tests. On Windows use `.\mvnw.cmd test`.
+
+## Run the simulation
+
+Use an isolated local deployment. Eval mode exposes public actor creation. Set these two variables in a local `.env` file before starting or recreating the app.
+
+```dotenv
+EVAL_HOOKS_ENABLED=true
+WEBHOOK_SECRET=whsec_aiopen_r2_test
+```
+
+```sh
+docker compose up --build --wait
+python scripts/simulate.py --base-url http://127.0.0.1:8080 --orders 200 --riders 100
+```
+
+The simulator uses only the Python 3.9+ standard library. These flags show the defaults. Each run seeds fresh actors, pings riders every five seconds and sends paid orders through pickup and delivery. It checks a snapshot and terminal SSE event per wave, counts assignments and simultaneous rider loads, then verifies each delivery via GET. A failed check exits nonzero. Remove the eval settings and recreate the app before sharing the deployment. Stop with `docker compose down`. The named PostgreSQL volume persists.
+
+## API walkthrough
+
+```sh
+API=http://127.0.0.1:8080/api
+curl "$API/auth/register" -H 'Content-Type: application/json' \
+  -d '{"email":"buyer@example.org","password":"example-password","role":"CUSTOMER"}'
+curl "$API/eval/actors" -H 'Content-Type: application/json' \
+  -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
+```
+
+Use a returned customer token and restaurant ID below. Set `ORDER_ID` from the creation response.
+
+```sh
+curl "$API/orders" -H "Authorization: Bearer $CUSTOMER_TOKEN" \
   -H 'Idempotency-Key: checkout-001' -H 'Content-Type: application/json' \
-  -d "{\"restaurant_id\":\"$RESTAURANT_ID\",\"items\":[{\"price\":6.25,\"quantity\":2}]}"
-
-curl "http://localhost:8080/api/orders/$ORDER_ID" -H "Authorization: Bearer $CUSTOMER_TOKEN"
+  -d "{\"restaurant_id\":\"$RESTAURANT_ID\",\"total\":25}"
+curl -N "$API/orders/$ORDER_ID/track" -H "Authorization: Bearer $CUSTOMER_TOKEN"
+curl "$API/support/ask" -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"order_id\":\"$ORDER_ID\",\"question\":\"When will it arrive?\"}"
 ```
 
-Each customer can reuse a checkout key to retrieve the original order. Supply a positive total or use item prices (`price` or `unit_price`) and positive integer quantities (`quantity` or `qty`, default 1). Omitted dropoff coordinates default to a point about 560 metres from pickup. ETA uses the pickup position when a rider location is unavailable.
+Customer-scoped checkout keys make order retries idempotent. Acceptance requires a paid order. Sign the exact webhook bytes as HMAC-SHA256 over `<unix_seconds>.<raw_body>` and send `X-Signature: t=<unix_seconds>,v1=<hex>`. Event IDs are single-use and clock skew is limited to 300 seconds.
 
-Send a signed `payment.succeeded` event to `POST /api/payments/webhook` before accepting the order. Sign the Unix timestamp in seconds, a period and the unchanged request bytes using HMAC-SHA256. Send the signature as `X-Signature: t=<timestamp>,v1=<hex>`. Each successful event consumes its ID once.
+### How dispatch stays consistent
 
-```sh
-curl "http://localhost:8080/api/orders/$ORDER_ID/status" \
-  -H "Authorization: Bearer $RESTAURANT_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"status":"ACCEPTED"}'
-```
+- **Double assignment.** READY publishes to `dispatch:stream` after commit. Workers prefer compatible batches. Acceptance locks the order, rider and offer in that order, checks availability, and updates assignment and load atomically. Partial unique indexes allow one pending and one accepted offer per order.
+- **Late accepts.** The server checks expiry under lock even before the one-second sweeper runs. It commits EXPIRED, excludes that rider for 30 minutes, requeues after commit and returns `409 OFFER_EXPIRED`.
+- **Location scaling.** Pings update Redis GEO, last-seen scores and location hashes atomically. Cached routes let the app recalculate Haversine ETA without PostgreSQL access. A five-second cleaner removes stale riders.
+- **Limits.** Redis counts 100 requests per second per IP. POST location requests have a separate 10 per second per rider. Eval, docs, actuator and the exact payment webhook path are exempt. A throttle returns JSON with HTTP 429 and `Retry-After: 1`.
 
-## Rider locations and dispatch
+### SSE protocol
 
-READY enqueues a job on `dispatch:stream` after commit. The `dispatch-workers` group searches Redis GEO within 5 km, expanding up to 15 km in proportion to unassigned READY orders per online rider. Compatible second orders take priority over a closer idle rider. Unmatched orders retry after two seconds.
+`GET /api/orders/{id}/track` returns `text/event-stream` for the customer, owning restaurant, assigned rider or admin. Prefer Bearer authentication. Tracking alone accepts `?token=` when the header is absent. Exclude query strings from proxy logs.
 
-Use the matching rider's ID and token for these requests.
+| Event | JSON data |
+| --- | --- |
+| `snapshot` | Immediate `order_id`, `status`, `payment_status`, `rider_id`, `lat`, `lng`, `eta_seconds`, `ts`. Unknown rider and coordinates are null. |
+| `location` | Rider ID, order ID, coordinates, ETA and timestamp on each active rider ping |
+| `status` | Order ID, status, rider ID, ETA and timestamp on status changes and assignment |
 
-```sh
-curl "http://localhost:8080/api/riders/$RIDER_ID/location" \
-  -H "Authorization: Bearer $RIDER_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"lat":12.9716,"lng":77.5946}'
+Each event ends with a blank line. `ts` is Unix milliseconds. A `: ping` comment arrives every 15 seconds. Delivery, cancellation or disconnect ends the stream. Reconnect for a fresh snapshot.
 
-curl "http://localhost:8080/api/riders/$RIDER_ID/offers" -H "Authorization: Bearer $RIDER_TOKEN"
+### Support
 
-curl -X POST "http://localhost:8080/api/riders/$RIDER_ID/offers/$OFFER_ID/accept" \
-  -H "Authorization: Bearer $RIDER_TOKEN"
-```
+Customers can ask about their own orders. Admins can query any order and read the latest 100 classifications at `GET /api/ops/delays`. The four tools read status, offers and ETA, then persist a delay reason. Kitchen and transit thresholds are 15 and 30 minutes. With an LLM key, the configured provider receives the question, order ID and tool results. The server renders verified facts even when the provider is unavailable.
 
-Acceptance locks the order, rider and offer in that order. The server checks expiry after locking, even if the one-second sweeper has not run yet. Expired offers exclude the rider for 30 minutes and requeue the order after commit. PostgreSQL enforces one accepted offer per order and bounds active assignments by rider capacity.
+## Environment
 
-Location updates use only Redis. Active route coordinates are cached at assignment for ETA updates. The GEO index clamps latitude to the Redis limit of ±85.05112878°, while the location hash retains the submitted coordinates. Every five seconds a cleaner removes stale GEO and last-seen entries.
-
-Configure `RIDER_OFFLINE_SECONDS` (60), `DISPATCH_OFFER_TIMEOUT_SECONDS` (30), `DISPATCH_INITIAL_RADIUS_KM` (5) and `DISPATCH_MAX_RADIUS_KM` (15) through the environment.
-
-## Tracking and support
-
-```sh
-curl -N "http://localhost:8080/api/orders/$ORDER_ID/track" \
-  -H "Authorization: Bearer $CUSTOMER_TOKEN" -H 'Accept: text/event-stream'
-
-curl http://localhost:8080/api/support/ask \
-  -H "Authorization: Bearer $CUSTOMER_TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"order_id\":\"$ORDER_ID\",\"question\":\"When will my order arrive?\"}"
-
-curl http://localhost:8080/api/ops/delays -H "Authorization: Bearer $ADMIN_TOKEN"
-```
-
-The customer, restaurant owner, assigned rider or an admin can track an order. The stream sends a snapshot, then status and location updates with ETA. It sends a comment every 15 seconds and ends on delivery or cancellation. Clients without header support can use the tracking route's `token` query parameter. Keep query strings out of proxy logs.
-
-Customers can ask about their own orders. Admins can ask about any order and view the latest 100 classifications. If the request omits `order_id`, include the order UUID in the question.
-
-Support reads the order, dispatch attempts and live ETA, then records one classification per request. The kitchen threshold is 15 minutes since placement or acceptance in the respective state. The in-transit threshold is 30 minutes since pickup. For unassigned READY orders, expired offers indicate a timeout. Without an active or expired offer, the service reports no nearby riders as an inference from dispatch history.
-
-With `LLM_API_KEY` configured, the app sends the question, authorized order ID and tool results to an OpenAI-compatible Chat Completions endpoint. Set `LLM_BASE_URL` (default `https://api.openai.com/v1`) and `LLM_MODEL` (default `gpt-4o-mini`) to select the provider and model. The model calls scoped tools and prioritizes answer sections. The server renders the facts. Without a key or on provider failure, the same tools run locally in a fixed order.
+| Variables | Defaults and behavior |
+| --- | --- |
+| `PORT` | 8080. Compose maps this host port to container port 8080. |
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://localhost:5432/tomato` on the host, service host `postgres` in Compose |
+| `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Both default to `tomato` for local use. Set before initializing the volume. |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_URL` | `localhost` (`redis` in Compose), 6379. A supplied URL takes precedence. |
+| `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT` | Compose only, 5432 and 6379 |
+| `SPRING_PROFILES_ACTIVE`, `JWT_SECRET` | Compose uses `local`. A temporary signing key is allowed only in local/test. Otherwise supply at least 32 bytes. |
+| `EVAL_HOOKS_ENABLED`, `WEBHOOK_SECRET` | false, unset. Eval defaults to `whsec_aiopen_r2_test`. Outside eval an unset secret rejects webhooks. |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | No key uses local tools. Provider defaults are `https://api.openai.com/v1` and `gpt-4o-mini`. |
+| `DISPATCH_OFFER_TIMEOUT_SECONDS`, `RIDER_OFFLINE_SECONDS` | 30 and 60 |
+| `DISPATCH_INITIAL_RADIUS_KM`, `DISPATCH_MAX_RADIUS_KM` | 5 and 15 |
