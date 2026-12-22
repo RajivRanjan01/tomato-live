@@ -1,4 +1,4 @@
-# Tomato Live · Phase 2
+# Tomato Live · Phase 3
 
 Start the local stack with `docker compose up --build`. Open [Swagger UI](http://localhost:8080/docs) or [health](http://localhost:8080/actuator/health). Set `EVAL_HOOKS_ENABLED=true` before starting Compose to expose public actor creation in a trusted test environment.
 
@@ -46,4 +46,25 @@ curl "http://localhost:8080/api/orders/$ORDER_ID/status" \
   -d '{"status":"ACCEPTED"}'
 ```
 
-READY enqueues a Redis stream entry after commit. Dispatch workers and the live tracking endpoint belong to later phases.
+## Rider locations and dispatch
+
+READY enqueues a job on `dispatch:stream` after commit. The `dispatch-workers` group searches Redis GEO within 5 km, expanding up to 15 km in proportion to unassigned READY orders per online rider. Compatible second orders take priority over a closer idle rider. Unmatched orders retry after two seconds.
+
+Use the matching rider's ID and token for these requests.
+
+```sh
+curl "http://localhost:8080/api/riders/$RIDER_ID/location" \
+  -H "Authorization: Bearer $RIDER_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"lat":12.9716,"lng":77.5946}'
+
+curl "http://localhost:8080/api/riders/$RIDER_ID/offers" -H "Authorization: Bearer $RIDER_TOKEN"
+
+curl -X POST "http://localhost:8080/api/riders/$RIDER_ID/offers/$OFFER_ID/accept" \
+  -H "Authorization: Bearer $RIDER_TOKEN"
+```
+
+Acceptance locks the order, rider and offer in that order. The server checks expiry after locking, even if the one-second sweeper has not run yet. Expired offers exclude the rider for 30 minutes and requeue the order after commit. PostgreSQL enforces one accepted offer per order and bounds active assignments by rider capacity.
+
+Location updates use only Redis. Active route coordinates are cached at assignment for ETA updates. The GEO index clamps latitude to the Redis limit of ±85.05112878°, while the location hash retains the submitted coordinates. Every five seconds a cleaner removes stale GEO and last-seen entries.
+
+Configure `RIDER_OFFLINE_SECONDS` (60), `DISPATCH_OFFER_TIMEOUT_SECONDS` (30), `DISPATCH_INITIAL_RADIUS_KM` (5) and `DISPATCH_MAX_RADIUS_KM` (15) through the environment.

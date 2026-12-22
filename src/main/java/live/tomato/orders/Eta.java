@@ -7,14 +7,17 @@ import org.springframework.stereotype.Component;
 import static java.lang.Math.*;
 
 @Component
-class Eta {
-    record Point(double lat, double lng) {
-        double secondsTo(Point other) {
+public class Eta {
+    public record Point(double lat, double lng) {
+        public double kmTo(Point other) {
             double a = pow(sin(toRadians(other.lat - lat) / 2), 2)
                     + cos(toRadians(lat)) * cos(toRadians(other.lat))
                     * pow(sin(toRadians(other.lng - lng) / 2), 2);
-            double km = 2 * 6371 * asin(min(1, sqrt(a)));
-            return km * 1.3 / 25 * 3600;
+            return 2 * 6371 * asin(min(1, sqrt(a)));
+        }
+
+        double secondsTo(Point other) {
+            return kmTo(other) * 1.3 / 25 * 3600;
         }
     }
 
@@ -35,9 +38,14 @@ class Eta {
                 rider = new Point(Double.parseDouble(location.get("lat")), Double.parseDouble(location.get("lng")));
             }
         }
+        return riderId == null && status != Status.PICKED_UP ? round(pickup.secondsTo(dropoff) + 300)
+                : assigned(status, pickup, dropoff, rider);
+    }
+
+    public static long assigned(Status status, Point pickup, Point dropoff, Point rider) {
         if (status == Status.PICKED_UP) {
             return round(rider.secondsTo(dropoff));
         }
-        return round(pickup.secondsTo(dropoff) + (riderId == null ? 300 : rider.secondsTo(pickup) + 180));
+        return round(pickup.secondsTo(dropoff) + rider.secondsTo(pickup) + 180);
     }
 }

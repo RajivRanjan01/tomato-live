@@ -20,7 +20,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"eval.hooks.enabled=true", "WEBHOOK_SECRET=integration-secret"})
+@SpringBootTest(properties = {"eval.hooks.enabled=true", "WEBHOOK_SECRET=integration-secret", "dispatch.scheduling=false"})
 class PhaseTwoTest extends IntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired StringRedisTemplate redis;

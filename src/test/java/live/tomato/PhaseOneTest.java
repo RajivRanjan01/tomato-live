@@ -65,7 +65,7 @@ abstract class IntegrationTest {
     }
 }
 
-@SpringBootTest(properties = "eval.hooks.enabled=false")
+@SpringBootTest(properties = {"eval.hooks.enabled=false", "dispatch.scheduling=false"})
 class DisabledEvalTest extends IntegrationTest {
     @Test
     void hidden() throws Exception {
@@ -75,7 +75,7 @@ class DisabledEvalTest extends IntegrationTest {
     }
 }
 
-@SpringBootTest(properties = "eval.hooks.enabled=true")
+@SpringBootTest(properties = {"eval.hooks.enabled=true", "dispatch.scheduling=false"})
 @Import(PhaseOneTest.Probe.class)
 class PhaseOneTest extends IntegrationTest {
     @RestController

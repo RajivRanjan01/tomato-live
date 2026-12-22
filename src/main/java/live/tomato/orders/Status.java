@@ -3,7 +3,7 @@ package live.tomato.orders;
 public enum Status {
     PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED;
 
-    boolean terminal() {
+    public boolean terminal() {
         return this == DELIVERED || this == CANCELLED;
     }
 
