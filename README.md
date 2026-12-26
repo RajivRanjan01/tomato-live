@@ -42,6 +42,16 @@ python scripts/simulate.py --base-url http://127.0.0.1:8080 --orders 200 --rider
 
 The simulator uses only the Python 3.9+ standard library. These flags show the defaults. Each run seeds fresh actors, pings riders every five seconds and sends paid orders through pickup and delivery. It checks a snapshot and terminal SSE event per wave, counts assignments and simultaneous rider loads, then verifies each delivery via GET. A failed check exits nonzero. Remove the eval settings and recreate the app before sharing the deployment. Stop with `docker compose down`. The named PostgreSQL volume persists.
 
+The simulator sends local HTTP requests to IPv4 loopback when given `localhost`, matching Compose. Each wave uses at most the fleet's combined capacity. Riders accept offers as they poll. The simulator keeps polling for up to eight seconds after the first acceptance before moving that batch.
+
+## Cloud deployment
+
+Build the Dockerfile and run the image directly. The app listens on all interfaces on `PORT` (8080 by default). On Railway or Render use the platform's assigned port. On Fly match `internal_port` to `PORT`. Route the health check to `/actuator/health` and allow long-lived SSE responses without proxy buffering.
+
+Use a managed PostgreSQL database with a JDBC URL and credentials, a Redis 7 endpoint, a stable random JWT secret and a webhook secret. Keep secrets in the host's environment settings. Leave the local profile off. Enable eval and its published signing secret only on an isolated grading deployment. Run the simulator against its HTTPS base URL with no `/api` suffix.
+
+Live external model calls require `LLM_API_KEY`. The automated provider test uses a local HTTP mock. A successful support response alone does not establish provider connectivity because the app can serve the same facts locally.
+
 ## API walkthrough
 
 ```sh

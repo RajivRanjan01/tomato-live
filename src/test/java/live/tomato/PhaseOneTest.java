@@ -153,6 +153,9 @@ class PhaseOneTest extends IntegrationTest {
             return request;
         };
         mvc.perform(get("/docs").with(source)).andExpect(status().is3xxRedirection());
+        mvc.perform(get("/swagger-ui/index.html").with(source)).andExpect(status().isOk());
+        mvc.perform(get("/v3/api-docs/swagger-config").with(source)).andExpect(status().isOk());
+        mvc.perform(get("/v3/api-docs").with(source)).andExpect(status().isOk());
         mvc.perform(get("/actuator/health").with(source)).andExpect(status().isOk());
         mvc.perform(post("/api/payments/webhook").with(source).content("{}")).andExpect(status().isUnauthorized());
         var response = mvc.perform(post(EVAL).with(source).contentType(APPLICATION_JSON)

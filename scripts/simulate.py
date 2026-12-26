@@ -7,6 +7,7 @@ import random
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -18,7 +19,11 @@ def require(condition, message):
 
 class Api:
     def __init__(self, base):
-        self.base = base.rstrip("/") + "/api"
+        url = urllib.parse.urlsplit(base)
+        if url.scheme == "http" and url.hostname == "localhost":
+            url = url._replace(netloc="127.0.0.1" + (f":{url.port}" if url.port else ""))
+        self.base = url.geturl().rstrip("/") + "/api"
+        self.throttles = 0
         self.lock = threading.Lock()
         self.next_request = 0.0
 
@@ -52,6 +57,9 @@ class Api:
                     return json.load(response)
             except urllib.error.HTTPError as error:
                 with error:
+                    if error.code == 429:
+                        with self.lock:
+                            self.throttles += 1
                     if error.code == 429 and attempt < 5 and not path.endswith("/location"):
                         time.sleep(float(error.headers.get("Retry-After", "1")))
                         continue
@@ -134,6 +142,7 @@ class Simulation:
             riders=args.riders, restaurants=min(args.orders, args.riders), customers=1,
             near=dict(lat=self.origin[0], lng=self.origin[1]), rider_capacity=2))
         self.customer = actors["customers"][0]
+        print(f"Customer {self.customer['id']}, API {self.api.base}", flush=True)
         self.shops = actors["restaurants"]
         self.riders = actors["riders"]
         self.fleet = Fleet(self.api, self.riders, self.origin)
@@ -212,36 +221,47 @@ class Simulation:
 
     def dispatch(self, pool, pending):
         deadline = time.monotonic() + max(180, len(pending) * 2)
+        accepted = []
+        deliver_at = deadline
         while pending:
             require(time.monotonic() < deadline, f"Dispatch timed out with {len(pending)} orders remaining")
-            offers = [pair for group in pool.map(self.poll, self.riders) for pair in group
-                      if pair[1]["order_id"] in pending or pair[1]["order_id"] in self.assignments]
-            accepted = []
-            for rider, order in pool.map(self.accept, offers):
-                if order is None:
-                    continue
-                oid, rid = order["id"], rider["id"]
-                self.assignments[oid] += 1
-                self.active[rid] += 1
-                self.peak = max(self.peak, self.active[rid])
-                self.duplicates += int(self.assignments[oid] > 1)
-                self.breaches += int(self.active[rid] > rider["capacity"])
-                pending.discard(oid)
-                accepted.append((rider, order))
+            def poll_and_accept(rider):
+                return [self.accept(pair) for pair in self.poll(rider)
+                        if pair[1]["order_id"] in watched]
+
+            watched = pending.union(self.assignments)
+            before = len(accepted)
+            for group in pool.map(poll_and_accept, self.riders):
+                for rider, order in group:
+                    if order is None:
+                        continue
+                    oid, rid = order["id"], rider["id"]
+                    self.assignments[oid] += 1
+                    self.active[rid] += 1
+                    self.peak = max(self.peak, self.active[rid])
+                    self.duplicates += int(self.assignments[oid] > 1)
+                    self.breaches += int(self.active[rid] > rider["capacity"])
+                    pending.discard(oid)
+                    accepted.append((rider, order))
             require(not self.duplicates and not self.breaches, "Assignment invariant violated")
-            if not accepted:
-                time.sleep(0.5)
-                continue
-            print(f"Accepted {len(accepted)}, awaiting dispatch {len(pending)}", flush=True)
-            self.deliver(pool, accepted)
-            list(pool.map(self.audit, accepted))
+            if not before and accepted:
+                deliver_at = time.monotonic() + 8
+            print(f"Active {len(accepted)}, awaiting dispatch {len(pending)}", flush=True)
+            if accepted and (not pending or time.monotonic() >= deliver_at):
+                self.deliver(pool, accepted)
+                list(pool.map(self.audit, accepted))
+                accepted.clear()
+            elif before == len(accepted):
+                time.sleep(0.25)
 
     def run(self):
         with concurrent.futures.ThreadPoolExecutor(16) as pool, concurrent.futures.ThreadPoolExecutor(1) as worker:
             self.fleet.task = worker.submit(self.fleet.run)
             try:
                 while len(self.delivered) < self.count:
-                    self.wave(pool, min(self.count - len(self.delivered), len(self.riders) * 2))
+                    size = min(self.count - len(self.delivered), sum(r["capacity"] for r in self.riders))
+                    print(f"Delivered {len(self.delivered)}/{self.count}, preparing {size}", flush=True)
+                    self.wave(pool, size)
                 require(len(self.assignments) == self.count and not any(self.active.values()), "Incomplete run")
                 require(all(count == 1 for count in self.assignments.values()), "Repeated assignment")
                 require(self.snapshots > 0, "Missing snapshot")
@@ -250,7 +270,8 @@ class Simulation:
                 self.fleet.task.result()
                 print(f"Delivered {len(self.delivered)}/{self.count}, unique assignments {len(self.assignments)}, "
                       f"SSE snapshots {self.snapshots}, ping rounds {self.fleet.rounds}, peak load {self.peak}, "
-                      f"double assignments {self.duplicates}, capacity violations {self.breaches}")
+                      f"double assignments {self.duplicates}, capacity violations {self.breaches}, "
+                      f"HTTP 429 responses {self.api.throttles}")
         print("PASS")
 
 

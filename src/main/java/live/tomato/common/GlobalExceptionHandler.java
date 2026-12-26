@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.ErrorResponse;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -37,6 +38,11 @@ public class GlobalExceptionHandler {
     ResponseEntity<Failure> conflict(Conflict error) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new Failure(error.code(), error.getMessage(), Map.of(), Instant.now()));
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    void disconnected(AsyncRequestNotUsableException error) {
+        LoggerFactory.getLogger(getClass()).debug("Async response closed by client");
     }
 
     @ExceptionHandler(Exception.class)

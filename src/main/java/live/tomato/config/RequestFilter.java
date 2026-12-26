@@ -39,7 +39,7 @@ class RequestFilter extends OncePerRequestFilter {
                 errors.write(res, NOT_FOUND);
                 return;
             }
-        } else if (!path.equals("/docs") && !path.startsWith("/docs/")
+        } else if (!documentation(req.getMethod(), path)
                 && !path.equals("/actuator") && !path.startsWith("/actuator/")
                 && !path.equals("/api/payments/webhook")) {
             boolean location = "POST".equals(req.getMethod()) && path.matches("/api/riders/[^/]+/location");
@@ -56,5 +56,13 @@ class RequestFilter extends OncePerRequestFilter {
             }
         }
         chain.doFilter(req, res);
+    }
+
+    private boolean documentation(String method, String path) {
+        if (path.equals("/docs") || path.startsWith("/docs/")) {
+            return true;
+        }
+        return "GET".equals(method) && (path.startsWith("/swagger-ui/")
+                || path.equals("/v3/api-docs") || path.equals("/v3/api-docs/swagger-config"));
     }
 }
