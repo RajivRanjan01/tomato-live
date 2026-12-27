@@ -180,7 +180,10 @@ class PhaseOneTest extends IntegrationTest {
     @Test
     void publicRoutes() throws Exception {
         mvc.perform(get("/docs")).andExpect(status().is3xxRedirection());
-        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andExpect(jsonPath("$.paths['/api/eval/actors']").exists());
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.servers.length()").value(1))
+                .andExpect(jsonPath("$.servers[0].url").value("/"))
+                .andExpect(jsonPath("$.paths['/api/eval/actors']").exists());
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
         request("/api/payments/webhook", "{}", 401);
     }
