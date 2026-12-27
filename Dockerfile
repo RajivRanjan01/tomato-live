@@ -3,7 +3,7 @@ WORKDIR /app
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 COPY src src
-RUN --mount=type=cache,target=/root/.m2 sh mvnw -B package -DskipTests
+RUN sh mvnw -B package -DskipTests
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
