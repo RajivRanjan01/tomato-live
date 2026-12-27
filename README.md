@@ -2,6 +2,14 @@
 
 A Java 21 and Spring Boot 3 delivery service. One application runs the HTTP API, dispatch workers and scheduled cleanup.
 
+**Railway API base URL** — [https://tomato-live-production-571f3124.up.railway.app](https://tomato-live-production-571f3124.up.railway.app)
+
+[Swagger UI](https://tomato-live-production-571f3124.up.railway.app/docs) · [OpenAPI JSON](https://tomato-live-production-571f3124.up.railway.app/v3/api-docs) · [Health check](https://tomato-live-production-571f3124.up.railway.app/actuator/health)
+
+This evaluation deployment allows public test actor creation. Use synthetic data only.
+
+## Architecture
+
 ```text
 Customers, restaurants, riders, admins
                   |
@@ -26,7 +34,23 @@ curl http://127.0.0.1:8080/actuator/health
 
 Open [Swagger UI](http://127.0.0.1:8080/docs) or [OpenAPI JSON](http://127.0.0.1:8080/v3/api-docs). Flyway initializes PostgreSQL automatically. Compose binds all host ports to loopback. Run `./mvnw test` with JDK 21 and Docker for isolated PostgreSQL and Redis integration tests. On Windows use `.\mvnw.cmd test`.
 
-## Run the simulation
+## Verified Railway simulation
+
+The live HTTPS run on commit `54d5e9f` delivered **300 of 300 orders in 152.81 seconds** with 100 riders. The simulator checked each delivered order against the rider who accepted it.
+
+| Metric | Observed result |
+| --- | ---: |
+| Unique accepted assignments | 300 |
+| Double assignments | 0 |
+| Capacity violations | 0 |
+| Assignment mismatches | 0 |
+| Peak simultaneous orders per rider | 2 |
+| Rider ping rounds | 30 |
+| SSE snapshots (one per wave) | 2 |
+| HTTP 429 responses | 0 |
+| Unexpected errors | 0 |
+
+## Run the simulation locally
 
 Use an isolated local deployment. Eval mode exposes public actor creation. Set these two variables in a local `.env` file before starting or recreating the app.
 
