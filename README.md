@@ -1,26 +1,51 @@
-# Tomato Live
+<div align="center">
 
-A Java 21 and Spring Boot 3 delivery service. One application runs the HTTP API, dispatch workers and scheduled cleanup.
+# 🍅 Tomato Live
 
-**Railway API base URL** — [https://tomato-live-production-571f3124.up.railway.app](https://tomato-live-production-571f3124.up.railway.app)
+**Food delivery API with real-time rider dispatch, live tracking and order support**
 
-[Swagger UI](https://tomato-live-production-571f3124.up.railway.app/docs) · [OpenAPI JSON](https://tomato-live-production-571f3124.up.railway.app/v3/api-docs) · [Health check](https://tomato-live-production-571f3124.up.railway.app/actuator/health)
+### [Open the live API ↗](https://tomato-live-production-571f3124.up.railway.app/)
 
-This evaluation deployment allows public test actor creation. Use synthetic data only.
+[Swagger UI](https://tomato-live-production-571f3124.up.railway.app/docs) · [OpenAPI JSON](https://tomato-live-production-571f3124.up.railway.app/v3/api-docs) · [Service health](https://tomato-live-production-571f3124.up.railway.app/actuator/health)
+
+**Java 21** · **Spring Boot 3** · **PostgreSQL** · **Redis** · **Docker**
+
+</div>
+
+## Try it live
+
+Open [https://tomato-live-production-571f3124.up.railway.app/](https://tomato-live-production-571f3124.up.railway.app/). The homepage redirects to Swagger UI without a login. Protected operations still require a bearer token.
+
+1. Check [service health](https://tomato-live-production-571f3124.up.railway.app/actuator/health) for `{"status":"UP"}`.
+2. In Swagger, expand `POST /api/eval/actors` and select **Try it out**. Use the [walkthrough](#api-walkthrough) for a sample request.
+3. Use the returned customer token to create an order. Follow its progress through [server-sent events](#sse-protocol).
+
+> [!NOTE]
+> The evaluation deployment allows public test actor creation. Use synthetic data only and keep returned tokens private.
+
+## Verification
+
+| Check | Result | Revision |
+| --- | --- | --- |
+| Maven test suite | **29 passed**, 0 failed or skipped | [`fc83b54`](https://github.com/RajivRanjan01/tomato-live/commit/fc83b54) |
+| Chrome Incognito | Homepage opened Swagger without login | [`fc83b54`](https://github.com/RajivRanjan01/tomato-live/commit/fc83b54) |
+| [Railway simulation](#verified-railway-simulation) | **300/300 delivered** in 152.81 seconds with 100 riders | [`54d5e9f`](https://github.com/RajivRanjan01/tomato-live/commit/54d5e9f) |
 
 ## Architecture
 
-```text
-Customers, restaurants, riders, admins
-                  |
-            HTTP + JWT                  Signed payment webhook
-                  |                              |
-             Spring Boot <-----------------------+
-              |        |
-   PostgreSQL +        + Redis
-   orders, offers,       GEO, rate limits, stream jobs,
-   payments, audit       deadlines, live tracking Pub/Sub
+```mermaid
+flowchart TD
+    Clients[Customers, restaurants, riders and admins] -->|HTTP + JWT| API[Spring Boot API]
+    Payment[Payment provider] -->|Signed webhook| API
+    API -->|Orders, assignments and audit history| DB[(PostgreSQL)]
+    API -->|Rider locations and dispatch jobs| Cache[(Redis)]
+    Cache -->|Ready orders| Worker[Dispatch worker]
+    Worker -->|Rider offers| DB
+    Cache -->|Tracking updates| API
+    API -->|Live status and ETA over SSE| Clients
 ```
+
+The API, dispatch worker and scheduled cleanup tasks run in one Spring Boot application. [Dispatch rules](#how-dispatch-stays-consistent) cover simultaneous accepts, expired offers and rider capacity.
 
 ## Quickstart
 
@@ -61,10 +86,10 @@ WEBHOOK_SECRET=whsec_aiopen_r2_test
 
 ```sh
 docker compose up --build --wait
-python scripts/simulate.py --base-url http://127.0.0.1:8080 --orders 200 --riders 100
+python scripts/simulate.py --base-url http://127.0.0.1:8080 --orders 300 --riders 100
 ```
 
-The simulator uses only the Python 3.9+ standard library. These flags show the defaults. Each run seeds fresh actors, pings riders every five seconds and sends paid orders through pickup and delivery. It checks a snapshot and terminal SSE event per wave, counts assignments and simultaneous rider loads, then verifies each delivery via GET. A failed check exits nonzero. Remove the eval settings and recreate the app before sharing the deployment. Stop with `docker compose down`. The named PostgreSQL volume persists.
+The simulator uses only the Python 3.9+ standard library. This command matches the verified run size. The defaults are 200 orders and 100 riders. Each run seeds fresh actors, pings riders every five seconds and sends paid orders through pickup and delivery. It checks a snapshot and terminal SSE event per wave, counts assignments and simultaneous rider loads, then verifies each delivery via GET. A failed check exits nonzero. Remove the eval settings and recreate the app before sharing the deployment. Stop with `docker compose down`. The named PostgreSQL volume persists.
 
 The simulator sends local HTTP requests to IPv4 loopback when given `localhost`, matching Compose. Each wave uses at most the fleet's combined capacity. Riders accept offers as they poll. The simulator keeps polling for up to eight seconds after the first acceptance before moving that batch.
 
