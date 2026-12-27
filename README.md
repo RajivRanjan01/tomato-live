@@ -23,13 +23,15 @@ Open [https://tomato-live-production-571f3124.up.railway.app/](https://tomato-li
 > [!NOTE]
 > The evaluation deployment allows public test actor creation. Use synthetic data only and keep returned tokens private.
 
+Swagger uses the relative OpenAPI server URL `/`. Requests inherit HTTPS from Railway and HTTP from localhost. In Chrome Incognito, we verified that **Try it out** sent `POST /api/eval/actors` over HTTPS without a login.
+
 ## Verification
 
 | Check | Result | Revision |
 | --- | --- | --- |
-| Maven test suite | **29 passed**, 0 failed or skipped | [`fc83b54`](https://github.com/RajivRanjan01/tomato-live/commit/fc83b54) |
-| Chrome Incognito | Homepage opened Swagger without login | [`fc83b54`](https://github.com/RajivRanjan01/tomato-live/commit/fc83b54) |
-| [Railway simulation](#verified-railway-simulation) | **300/300 delivered** in 152.81 seconds with 100 riders | [`54d5e9f`](https://github.com/RajivRanjan01/tomato-live/commit/54d5e9f) |
+| Maven test suite | **29 passed**, 0 failed or skipped | [`fad49a7`](https://github.com/RajivRanjan01/tomato-live/commit/fad49a7) |
+| Chrome Incognito | Swagger **Try it out** returned HTTP 200 over HTTPS | [`fad49a7`](https://github.com/RajivRanjan01/tomato-live/commit/fad49a7) |
+| [Railway simulation](#verified-railway-simulation) | **300/300 delivered** in 155.23 seconds with 100 riders | [`fad49a7`](https://github.com/RajivRanjan01/tomato-live/commit/fad49a7) |
 
 ## Architecture
 
@@ -61,7 +63,7 @@ Open [Swagger UI](http://127.0.0.1:8080/docs) or [OpenAPI JSON](http://127.0.0.1
 
 ## Verified Railway simulation
 
-The live HTTPS run on commit `54d5e9f` delivered **300 of 300 orders in 152.81 seconds** with 100 riders. The simulator checked each delivered order against the rider who accepted it.
+The live HTTPS run on commit `fad49a7` delivered **300 of 300 orders in 155.23 seconds** with 100 riders. The simulator checked each delivered order against the rider who accepted it.
 
 | Metric | Observed result |
 | --- | ---: |
@@ -74,6 +76,8 @@ The live HTTPS run on commit `54d5e9f` delivered **300 of 300 orders in 152.81 s
 | SSE snapshots (one per wave) | 2 |
 | HTTP 429 responses | 0 |
 | Unexpected errors | 0 |
+
+After the run, the health endpoint reported `UP`. A separate tracking request received its first SSE snapshot in 0.69 seconds.
 
 ## Run the simulation locally
 
