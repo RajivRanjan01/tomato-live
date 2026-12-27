@@ -200,6 +200,14 @@ class PhaseOneTest extends IntegrationTest {
     }
 
     @Test
+    void publicRootRedirectsToSwaggerAndProtectedRoutesRequireLogin() throws Exception {
+        mvc.perform(get("/")).andExpect(status().isFound()).andExpect(redirectedUrl("/docs"));
+        mvc.perform(post("/")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/orders")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/ops/delays")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void immediateLocations() throws Exception {
         long start = System.currentTimeMillis();
         var result = request(EVAL, BODY, 200);
